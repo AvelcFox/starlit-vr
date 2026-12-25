@@ -34,8 +34,8 @@ except Exception:
 class CaptureConfig:
     monitor: int = 1  # 1-indexed monitor in mss (0 = all combined)
     fps: int = 60
-    quality: int = 62
-    max_width: int = 1024
+    quality: int = 78
+    max_width: int = 1920
     draw_cursor: bool = True
 
 
@@ -153,11 +153,12 @@ class ScreenCapturer:
                 if 4 <= cx < fw - 4 and 4 <= cy < fh - 4:
                     frame[cy - 4 : cy + 5, cx - 4 : cx + 5, :3] = 255
                     frame[cy - 1 : cy + 2, cx - 1 : cx + 2, :3] = (40, 220, 255)
+        subsampling = "444" if cfg.quality >= 85 else "420"
         data = simplejpeg.encode_jpeg(
             frame,
             quality=cfg.quality,
             colorspace="BGRA",
-            colorsubsampling="420",
+            colorsubsampling=subsampling,
             fastdct=True,
         )
         return data, frame.shape[1], frame.shape[0]

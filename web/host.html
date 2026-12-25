@@ -75,8 +75,15 @@
             </div>
 
             <div class="control-row" style="margin-top: 14px">
-              <div class="control-head"><span>Ширина кадра</span><span id="h-w-val">1280 px</span></div>
-              <input id="h-w" type="range" min="640" max="1920" step="80" value="1280" />
+              <div class="control-head"><span>Ширина кадра</span><span id="h-w-val">1920 px</span></div>
+              <input id="h-w" type="range" min="640" max="1920" step="80" value="1920" />
+            </div>
+
+            <div class="section-label" style="margin-top: 14px">Пресеты качества (5 ГГц Wi-Fi)</div>
+            <div class="btn-row">
+              <button class="btn teal" onclick="applyPreset(1920, 78, 60)">🚀 1080p High (q78)</button>
+              <button class="btn accent" onclick="applyPreset(1920, 90, 60)">💎 Ultra 4:4:4 (q90)</button>
+              <button class="btn" onclick="applyPreset(960, 62, 60)">⚡ Max FPS (540p)</button>
             </div>
           </div>
 
@@ -119,6 +126,17 @@
           body: JSON.stringify(patch),
         });
       }
+
+      window.applyPreset = async function (maxWidth, quality, fps) {
+        $("h-w").value = String(maxWidth);
+        $("h-w-val").textContent = `${maxWidth} px`;
+        $("h-q").value = String(quality);
+        $("h-q-val").textContent = `${quality}%`;
+        $("h-fps").value = String(fps);
+        $("h-fps-val").textContent = String(fps);
+        await postConfig({ max_width: maxWidth, quality, fps });
+        refreshInfo();
+      };
 
       async function refreshInfo() {
         try {
