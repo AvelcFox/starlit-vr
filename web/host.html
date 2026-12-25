@@ -75,15 +75,15 @@
             </div>
 
             <div class="control-row" style="margin-top: 14px">
-              <div class="control-head"><span>Ширина кадра</span><span id="h-w-val">1280 px</span></div>
-              <input id="h-w" type="range" min="640" max="1920" step="80" value="1280" />
+              <div class="control-head"><span>Ширина кадра</span><span id="h-w-val">1920 px</span></div>
+              <input id="h-w" type="range" min="640" max="1920" step="80" value="1920" />
             </div>
 
-            <div class="section-label" style="margin-top: 14px">Пресеты (баланс под iPhone JPEG-декодер)</div>
+            <div class="section-label" style="margin-top: 14px">Пресеты (без тормозов Pillow-ресайза)</div>
             <div class="btn-row">
-              <button class="btn teal" onclick="applyPreset(1280, 72, 30)">✅ 720p Smooth (30 FPS)</button>
-              <button class="btn accent" onclick="applyPreset(1280, 68, 45)">⚡ 720p Fast (45 FPS)</button>
-              <button class="btn" onclick="applyPreset(1920, 82, 24)">💎 1080p Sharp (24 FPS)</button>
+              <button class="btn teal" onclick="applyPreset(1920, 72, 30)">✅ 1080p Smooth (30 FPS)</button>
+              <button class="btn accent" onclick="applyPreset(1920, 86, 25)">💎 1080p Sharp (4:4:4)</button>
+              <button class="btn" onclick="applyPreset(960, 68, 45)">⚡ 540p Fast (45 FPS)</button>
             </div>
           </div>
 
