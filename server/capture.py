@@ -150,7 +150,7 @@ class ScreenCapturer:
                 new_h = max(1, int(h * scale))
                 img = Image.frombuffer("RGBA", (w, h), np.ascontiguousarray(arr), "raw", "BGRA", 0, 1)
                 img = img.resize((cfg.max_width, new_h), Image.Resampling.BILINEAR)
-                arr_rgba = np.ascontiguousarray(img)
+                arr_rgba = np.array(img, dtype=np.uint8, copy=True)
                 if cfg.draw_cursor:
                     pos = get_cursor_pos()
                     if pos is not None:
