@@ -35,7 +35,7 @@ class CaptureConfig:
     monitor: int = 1  # 1-indexed monitor in mss (0 = all combined)
     fps: int = 30
     quality: int = 72
-    max_width: int = 1280
+    max_width: int = 1920
     draw_cursor: bool = True
 
 
