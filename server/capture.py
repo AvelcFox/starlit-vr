@@ -1,4 +1,4 @@
-"""Low-latency PC screen capture thread using mss + libjpeg-turbo (simplejpeg) with Pillow fallback."""
+"""Ultra-low-latency PC screen capture using DXGI (dxcam) + libjpeg-turbo (simplejpeg) with mss/Pillow fallbacks."""
 from __future__ import annotations
 
 import io
@@ -21,18 +21,26 @@ except Exception:
     simplejpeg = None  # type: ignore[assignment]
     HAS_SIMPLEJPEG = False
 
+try:
+    import dxcam
+
+    HAS_DXCAM = True
+except Exception:
+    dxcam = None  # type: ignore[assignment]
+    HAS_DXCAM = False
+
 
 @dataclass
 class CaptureConfig:
     monitor: int = 1  # 1-indexed monitor in mss (0 = all combined)
-    fps: int = 45
+    fps: int = 60
     quality: int = 62
     max_width: int = 1024
     draw_cursor: bool = True
 
 
 class ScreenCapturer:
-    """Captures the selected desktop monitor in a background thread when viewers exist."""
+    """Captures the selected desktop monitor via DXGI GPU (dxcam) when available, else mss."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -48,6 +56,7 @@ class ScreenCapturer:
         self.last_width: int = 0
         self.last_height: int = 0
         self.last_error: str = ""
+        self.backend: str = "dxcam" if (HAS_DXCAM and HAS_SIMPLEJPEG) else "mss"
         self.encoder: str = "simplejpeg" if HAS_SIMPLEJPEG else "pillow"
         self._monitors_cache: list[dict[str, object]] = []
         self._refresh_monitors()
@@ -73,7 +82,7 @@ class ScreenCapturer:
                         }
                     )
                 self._monitors_cache = mons
-        except Exception as exc:  # pragma: no cover - hardware dependent
+        except Exception as exc:  # pragma: no cover
             self.last_error = str(exc)
 
     def get_monitors(self) -> list[dict[str, object]]:
@@ -106,7 +115,7 @@ class ScreenCapturer:
         with self._frame_event:
             self._frame_event.notify_all()
         if self._thread:
-            self._thread.join(timeout=1.5)
+            self._thread.join(timeout=2.0)
             self._thread = None
 
     def add_viewer(self) -> None:
@@ -119,140 +128,182 @@ class ScreenCapturer:
             if self._viewer_count == 0:
                 self.actual_fps = 0.0
 
-    def wait_for_frame(self, last_seq: int, timeout: float = 0.25) -> tuple[int, bytes]:
+    def wait_for_frame(self, last_seq: int, timeout: float = 0.2) -> tuple[int, bytes]:
         with self._frame_event:
             if self._frame_seq == last_seq:
                 self._frame_event.wait(timeout=timeout)
             return self._frame_seq, self._latest_jpeg
 
-    def _encode_fast(
-        self, raw, mon: dict[str, int], cfg: CaptureConfig
+    def _encode_bgra_array(
+        self, arr, mon_left: int, mon_top: int, cfg: CaptureConfig
     ) -> tuple[bytes, int, int]:
-        if HAS_SIMPLEJPEG and np is not None and simplejpeg is not None:
-            # mss returns BGRA buffer
-            arr = np.frombuffer(raw.bgra, dtype=np.uint8).reshape((raw.height, raw.width, 4))
-            # Fast integer stride downscale when ~2x larger, or smooth slice downscale
-            step = 1
-            if raw.width > cfg.max_width:
-                step = max(1, int(round(raw.width / float(cfg.max_width))))
-                if step > 1:
-                    arr = arr[::step, ::step]
-                else:
-                    # Exact fractional resize via Pillow only when needed
-                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                    scale = cfg.max_width / float(img.width)
-                    img = img.resize(
-                        (cfg.max_width, max(1, int(img.height * scale))),
-                        Image.Resampling.BILINEAR,
-                    )
-                    arr_rgb = np.ascontiguousarray(img)
-                    if cfg.draw_cursor:
-                        pos = get_cursor_pos()
-                        if pos is not None:
-                            cx = int((pos[0] - mon["left"]) * scale)
-                            cy = int((pos[1] - mon["top"]) * scale)
-                            h, w = arr_rgb.shape[:2]
-                            if 3 <= cx < w - 3 and 3 <= cy < h - 3:
-                                arr_rgb[cy - 3 : cy + 4, cx - 3 : cx + 4] = (255, 255, 255)
-                    data = simplejpeg.encode_jpeg(
-                        arr_rgb,
-                        quality=cfg.quality,
-                        colorspace="RGB",
-                        colorsubsampling="420",
-                        fastdct=True,
-                    )
-                    return data, arr_rgb.shape[1], arr_rgb.shape[0]
-
-            # Direct BGRA -> JPEG in libjpeg-turbo (zero RGB copy!)
-            frame_bgra = np.ascontiguousarray(arr)
-            if cfg.draw_cursor:
-                pos = get_cursor_pos()
-                if pos is not None:
-                    cx = (pos[0] - mon["left"]) // step
-                    cy = (pos[1] - mon["top"]) // step
-                    h, w = frame_bgra.shape[:2]
-                    if 4 <= cx < w - 4 and 4 <= cy < h - 4:
-                        frame_bgra[cy - 4 : cy + 5, cx - 4 : cx + 5, :3] = 255
-                        frame_bgra[cy - 1 : cy + 2, cx - 1 : cx + 2, :3] = (40, 220, 255)
-            data = simplejpeg.encode_jpeg(
-                frame_bgra,
-                quality=cfg.quality,
-                colorspace="BGRA",
-                colorsubsampling="420",
-                fastdct=True,
-            )
-            return data, frame_bgra.shape[1], frame_bgra.shape[0]
-
-        # Pillow fallback
-        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-        scale = 1.0
-        if img.width > cfg.max_width:
-            scale = cfg.max_width / float(img.width)
-            new_size = (cfg.max_width, max(1, int(img.height * scale)))
-            img = img.resize(new_size, Image.Resampling.BILINEAR)
+        h, w = arr.shape[:2]
+        step = 1
+        if w > cfg.max_width:
+            step = max(1, int(round(w / float(cfg.max_width))))
+            if step > 1:
+                arr = arr[::step, ::step]
+        frame = np.ascontiguousarray(arr)
         if cfg.draw_cursor:
             pos = get_cursor_pos()
             if pos is not None:
-                cx = int((pos[0] - mon["left"]) * scale)
-                cy = int((pos[1] - mon["top"]) * scale)
-                if 0 <= cx < img.width and 0 <= cy < img.height:
-                    draw = ImageDraw.Draw(img)
-                    r = 5
-                    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=(20, 20, 28))
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=cfg.quality, subsampling=2)
-        return buf.getvalue(), img.width, img.height
+                cx = (pos[0] - mon_left) // step
+                cy = (pos[1] - mon_top) // step
+                fh, fw = frame.shape[:2]
+                if 4 <= cx < fw - 4 and 4 <= cy < fh - 4:
+                    frame[cy - 4 : cy + 5, cx - 4 : cx + 5, :3] = 255
+                    frame[cy - 1 : cy + 2, cx - 1 : cx + 2, :3] = (40, 220, 255)
+        data = simplejpeg.encode_jpeg(
+            frame,
+            quality=cfg.quality,
+            colorspace="BGRA",
+            colorsubsampling="420",
+            fastdct=True,
+        )
+        return data, frame.shape[1], frame.shape[0]
 
-    def _loop(self) -> None:
+    def _publish(self, data: bytes, out_w: int, out_h: int) -> None:
+        with self._frame_event:
+            self._latest_jpeg = data
+            self._frame_seq += 1
+            self.last_frame_kb = round(len(data) / 1024.0, 1)
+            self.last_width = out_w
+            self.last_height = out_h
+            self.last_error = ""
+            self._frame_event.notify_all()
+
+    def _loop_dxcam(self) -> bool:
+        """High-speed DXGI GPU capture loop (50-60 FPS on 1080p)."""
+        cam = None
+        active_output = -1
+        active_fps = 0
         fps_count = 0
-        fps_window_ts = time.monotonic()
+        fps_window_ts = time.perf_counter()
 
-        with mss.mss() as sct:
+        try:
             while self._running:
                 with self._lock:
                     viewers = self._viewer_count
                     cfg = CaptureConfig(**self.config.__dict__)
 
                 if viewers == 0:
+                    if cam is not None:
+                        try:
+                            cam.stop()
+                        except Exception:
+                            pass
+                        cam = None
+                        active_output = -1
                     time.sleep(0.06)
                     fps_count = 0
-                    fps_window_ts = time.monotonic()
+                    fps_window_ts = time.perf_counter()
                     continue
 
-                t0 = time.monotonic()
+                output_idx = max(0, cfg.monitor - 1) if cfg.monitor > 0 else 0
+                if cam is None or output_idx != active_output or cfg.fps != active_fps:
+                    if cam is not None:
+                        try:
+                            cam.stop()
+                        except Exception:
+                            pass
+                    cam = dxcam.create(output_idx=output_idx, output_color="BGRA")
+                    cam.start(target_fps=cfg.fps, video_mode=True)
+                    active_output = output_idx
+                    active_fps = cfg.fps
+                    self.backend = "dxcam"
+
+                t0 = time.perf_counter()
+                frame = cam.get_latest_frame()
+                if frame is None:
+                    time.sleep(0.004)
+                    continue
+
+                mon = self._monitors_cache[min(cfg.monitor, len(self._monitors_cache) - 1)] if self._monitors_cache else {"left": 0, "top": 0}
+                data, out_w, out_h = self._encode_bgra_array(frame, int(mon["left"]), int(mon["top"]), cfg)
+                self._publish(data, out_w, out_h)
+
+                fps_count += 1
+                now = time.perf_counter()
+                elapsed = now - fps_window_ts
+                if elapsed >= 0.75:
+                    self.actual_fps = round(fps_count / elapsed, 1)
+                    fps_count = 0
+                    fps_window_ts = now
+
+                budget = 1.0 / max(5, cfg.fps)
+                sleep_t = budget - (time.perf_counter() - t0)
+                if sleep_t > 0.001:
+                    time.sleep(sleep_t)
+            return True
+        except Exception as exc:
+            self.last_error = f"dxcam fallback: {exc}"
+            self.backend = "mss"
+            return False
+        finally:
+            if cam is not None:
+                try:
+                    cam.stop()
+                except Exception:
+                    pass
+
+    def _loop_mss(self) -> None:
+        fps_count = 0
+        fps_window_ts = time.perf_counter()
+        with mss.mss() as sct:
+            while self._running:
+                with self._lock:
+                    viewers = self._viewer_count
+                    cfg = CaptureConfig(**self.config.__dict__)
+                if viewers == 0:
+                    time.sleep(0.06)
+                    fps_count = 0
+                    fps_window_ts = time.perf_counter()
+                    continue
+                t0 = time.perf_counter()
                 try:
                     monitors = sct.monitors
-                    mon_idx = cfg.monitor if 0 <= cfg.monitor < len(monitors) else 1
-                    mon = monitors[mon_idx]
+                    mon = monitors[cfg.monitor if 0 <= cfg.monitor < len(monitors) else 1]
                     raw = sct.grab(mon)
-                    data, out_w, out_h = self._encode_fast(raw, mon, cfg)
-
-                    with self._frame_event:
-                        self._latest_jpeg = data
-                        self._frame_seq += 1
-                        self.last_frame_kb = round(len(data) / 1024.0, 1)
-                        self.last_width = out_w
-                        self.last_height = out_h
-                        self.last_error = ""
-                        self._frame_event.notify_all()
-
+                    if HAS_SIMPLEJPEG and np is not None:
+                        arr = np.frombuffer(raw.bgra, dtype=np.uint8).reshape((raw.height, raw.width, 4))
+                        data, out_w, out_h = self._encode_bgra_array(arr, int(mon["left"]), int(mon["top"]), cfg)
+                    else:
+                        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+                        scale = 1.0
+                        if img.width > cfg.max_width:
+                            scale = cfg.max_width / float(img.width)
+                            img = img.resize((cfg.max_width, max(1, int(img.height * scale))), Image.Resampling.BILINEAR)
+                        if cfg.draw_cursor:
+                            pos = get_cursor_pos()
+                            if pos is not None:
+                                cx = int((pos[0] - mon["left"]) * scale)
+                                cy = int((pos[1] - mon["top"]) * scale)
+                                if 0 <= cx < img.width and 0 <= cy < img.height:
+                                    ImageDraw.Draw(img).ellipse((cx - 5, cy - 5, cx + 5, cy + 5), fill=(255, 255, 255))
+                        buf = io.BytesIO()
+                        img.save(buf, format="JPEG", quality=cfg.quality, subsampling=2)
+                        data, out_w, out_h = buf.getvalue(), img.width, img.height
+                    self._publish(data, out_w, out_h)
                     fps_count += 1
-                    now = time.monotonic()
-                    elapsed_w = now - fps_window_ts
-                    if elapsed_w >= 0.75:
-                        self.actual_fps = round(fps_count / elapsed_w, 1)
+                    now = time.perf_counter()
+                    if now - fps_window_ts >= 0.75:
+                        self.actual_fps = round(fps_count / (now - fps_window_ts), 1)
                         fps_count = 0
                         fps_window_ts = now
                 except Exception as exc:
                     self.last_error = str(exc)
                     time.sleep(0.1)
                     continue
+                sleep_t = (1.0 / max(5, cfg.fps)) - (time.perf_counter() - t0)
+                if sleep_t > 0.001:
+                    time.sleep(sleep_t)
 
-                frame_budget = 1.0 / max(5, cfg.fps)
-                spent = time.monotonic() - t0
-                sleep_time = frame_budget - spent
-                if sleep_time > 0.001:
-                    time.sleep(sleep_time)
+    def _loop(self) -> None:
+        if HAS_DXCAM and HAS_SIMPLEJPEG:
+            ok = self._loop_dxcam()
+            if ok or not self._running:
+                return
+        self._loop_mss()
 
     def snapshot(self) -> dict[str, object]:
         with self._lock:
@@ -262,6 +313,7 @@ class ScreenCapturer:
                 "quality": self.config.quality,
                 "max_width": self.config.max_width,
                 "draw_cursor": self.config.draw_cursor,
+                "backend": self.backend,
                 "encoder": self.encoder,
                 "actual_fps": self.actual_fps,
                 "viewers": self._viewer_count,

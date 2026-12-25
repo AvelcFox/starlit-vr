@@ -4,5 +4,6 @@ websockets
 mss
 pillow
 simplejpeg
+dxcam
 cryptography
 qrcode

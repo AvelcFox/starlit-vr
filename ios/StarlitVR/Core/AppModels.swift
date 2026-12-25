@@ -11,12 +11,18 @@ enum VRMode: String, CaseIterable, Identifiable {
 enum VREnvironment: String, CaseIterable, Identifiable {
     case cabin = "cabin"
     case starlit = "starlit"
+    case rainyLoft = "loft"
+    case rooftop = "rooftop"
+    case campfire = "campfire"
     case oledVoid = "void"
     var id: String { rawValue }
     var title: String {
         switch self {
         case .cabin: return "Кабина"
         case .starlit: return "Космос"
+        case .rainyLoft: return "Лофт"
+        case .rooftop: return "Крыша"
+        case .campfire: return "Костёр"
         case .oledVoid: return "OLED"
         }
     }

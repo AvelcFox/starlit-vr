@@ -505,7 +505,7 @@ struct ContentView: View {
                     Text("Место отдыха")
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                         ForEach(VREnvironment.allCases) { env in
                             pill(env.title, active: state.environment == env) {
                                 state.environment = env
