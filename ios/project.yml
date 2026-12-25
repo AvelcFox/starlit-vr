@@ -38,3 +38,5 @@ targets:
       - sdk: Metal.framework
       - sdk: ImageIO.framework
       - sdk: PhotosUI.framework
+      - sdk: GameController.framework
+      - sdk: WebKit.framework

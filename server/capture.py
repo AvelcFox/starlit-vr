@@ -1,4 +1,4 @@
-"""Low-latency PC screen capture thread using mss + Pillow JPEG encoding."""
+"""Low-latency PC screen capture thread using mss + libjpeg-turbo (simplejpeg) with Pillow fallback."""
 from __future__ import annotations
 
 import io
@@ -11,13 +11,23 @@ from PIL import Image, ImageDraw
 
 from .mouse_bridge import get_cursor_pos
 
+try:
+    import numpy as np
+    import simplejpeg
+
+    HAS_SIMPLEJPEG = True
+except Exception:
+    np = None  # type: ignore[assignment]
+    simplejpeg = None  # type: ignore[assignment]
+    HAS_SIMPLEJPEG = False
+
 
 @dataclass
 class CaptureConfig:
     monitor: int = 1  # 1-indexed monitor in mss (0 = all combined)
-    fps: int = 30
-    quality: int = 68
-    max_width: int = 1280
+    fps: int = 45
+    quality: int = 62
+    max_width: int = 1024
     draw_cursor: bool = True
 
 
@@ -38,6 +48,7 @@ class ScreenCapturer:
         self.last_width: int = 0
         self.last_height: int = 0
         self.last_error: str = ""
+        self.encoder: str = "simplejpeg" if HAS_SIMPLEJPEG else "pillow"
         self._monitors_cache: list[dict[str, object]] = []
         self._refresh_monitors()
 
@@ -108,16 +119,93 @@ class ScreenCapturer:
             if self._viewer_count == 0:
                 self.actual_fps = 0.0
 
-    def wait_for_frame(self, last_seq: int, timeout: float = 0.5) -> tuple[int, bytes]:
+    def wait_for_frame(self, last_seq: int, timeout: float = 0.25) -> tuple[int, bytes]:
         with self._frame_event:
             if self._frame_seq == last_seq:
                 self._frame_event.wait(timeout=timeout)
             return self._frame_seq, self._latest_jpeg
 
+    def _encode_fast(
+        self, raw, mon: dict[str, int], cfg: CaptureConfig
+    ) -> tuple[bytes, int, int]:
+        if HAS_SIMPLEJPEG and np is not None and simplejpeg is not None:
+            # mss returns BGRA buffer
+            arr = np.frombuffer(raw.bgra, dtype=np.uint8).reshape((raw.height, raw.width, 4))
+            # Fast integer stride downscale when ~2x larger, or smooth slice downscale
+            step = 1
+            if raw.width > cfg.max_width:
+                step = max(1, int(round(raw.width / float(cfg.max_width))))
+                if step > 1:
+                    arr = arr[::step, ::step]
+                else:
+                    # Exact fractional resize via Pillow only when needed
+                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+                    scale = cfg.max_width / float(img.width)
+                    img = img.resize(
+                        (cfg.max_width, max(1, int(img.height * scale))),
+                        Image.Resampling.BILINEAR,
+                    )
+                    arr_rgb = np.ascontiguousarray(img)
+                    if cfg.draw_cursor:
+                        pos = get_cursor_pos()
+                        if pos is not None:
+                            cx = int((pos[0] - mon["left"]) * scale)
+                            cy = int((pos[1] - mon["top"]) * scale)
+                            h, w = arr_rgb.shape[:2]
+                            if 3 <= cx < w - 3 and 3 <= cy < h - 3:
+                                arr_rgb[cy - 3 : cy + 4, cx - 3 : cx + 4] = (255, 255, 255)
+                    data = simplejpeg.encode_jpeg(
+                        arr_rgb,
+                        quality=cfg.quality,
+                        colorspace="RGB",
+                        colorsubsampling="420",
+                        fastdct=True,
+                    )
+                    return data, arr_rgb.shape[1], arr_rgb.shape[0]
+
+            # Direct BGRA -> JPEG in libjpeg-turbo (zero RGB copy!)
+            frame_bgra = np.ascontiguousarray(arr)
+            if cfg.draw_cursor:
+                pos = get_cursor_pos()
+                if pos is not None:
+                    cx = (pos[0] - mon["left"]) // step
+                    cy = (pos[1] - mon["top"]) // step
+                    h, w = frame_bgra.shape[:2]
+                    if 4 <= cx < w - 4 and 4 <= cy < h - 4:
+                        frame_bgra[cy - 4 : cy + 5, cx - 4 : cx + 5, :3] = 255
+                        frame_bgra[cy - 1 : cy + 2, cx - 1 : cx + 2, :3] = (40, 220, 255)
+            data = simplejpeg.encode_jpeg(
+                frame_bgra,
+                quality=cfg.quality,
+                colorspace="BGRA",
+                colorsubsampling="420",
+                fastdct=True,
+            )
+            return data, frame_bgra.shape[1], frame_bgra.shape[0]
+
+        # Pillow fallback
+        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+        scale = 1.0
+        if img.width > cfg.max_width:
+            scale = cfg.max_width / float(img.width)
+            new_size = (cfg.max_width, max(1, int(img.height * scale)))
+            img = img.resize(new_size, Image.Resampling.BILINEAR)
+        if cfg.draw_cursor:
+            pos = get_cursor_pos()
+            if pos is not None:
+                cx = int((pos[0] - mon["left"]) * scale)
+                cy = int((pos[1] - mon["top"]) * scale)
+                if 0 <= cx < img.width and 0 <= cy < img.height:
+                    draw = ImageDraw.Draw(img)
+                    r = 5
+                    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=(20, 20, 28))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=cfg.quality, subsampling=2)
+        return buf.getvalue(), img.width, img.height
+
     def _loop(self) -> None:
         fps_count = 0
         fps_window_ts = time.monotonic()
-        buf = io.BytesIO()
 
         with mss.mss() as sct:
             while self._running:
@@ -126,7 +214,7 @@ class ScreenCapturer:
                     cfg = CaptureConfig(**self.config.__dict__)
 
                 if viewers == 0:
-                    time.sleep(0.08)
+                    time.sleep(0.06)
                     fps_count = 0
                     fps_window_ts = time.monotonic()
                     continue
@@ -137,40 +225,14 @@ class ScreenCapturer:
                     mon_idx = cfg.monitor if 0 <= cfg.monitor < len(monitors) else 1
                     mon = monitors[mon_idx]
                     raw = sct.grab(mon)
-                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-
-                    scale = 1.0
-                    if img.width > cfg.max_width:
-                        scale = cfg.max_width / float(img.width)
-                        new_size = (cfg.max_width, max(1, int(img.height * scale)))
-                        img = img.resize(new_size, Image.Resampling.BILINEAR)
-
-                    if cfg.draw_cursor:
-                        pos = get_cursor_pos()
-                        if pos is not None:
-                            cx = int((pos[0] - mon["left"]) * scale)
-                            cy = int((pos[1] - mon["top"]) * scale)
-                            if 0 <= cx < img.width and 0 <= cy < img.height:
-                                draw = ImageDraw.Draw(img)
-                                r = max(4, int(6 * scale) + 2)
-                                draw.ellipse(
-                                    (cx - r, cy - r, cx + r, cy + r),
-                                    fill=(255, 255, 255),
-                                    outline=(20, 20, 28),
-                                    width=2,
-                                )
-
-                    buf.seek(0)
-                    buf.truncate(0)
-                    img.save(buf, format="JPEG", quality=cfg.quality, subsampling=1)
-                    data = buf.getvalue()
+                    data, out_w, out_h = self._encode_fast(raw, mon, cfg)
 
                     with self._frame_event:
                         self._latest_jpeg = data
                         self._frame_seq += 1
                         self.last_frame_kb = round(len(data) / 1024.0, 1)
-                        self.last_width = img.width
-                        self.last_height = img.height
+                        self.last_width = out_w
+                        self.last_height = out_h
                         self.last_error = ""
                         self._frame_event.notify_all()
 
@@ -183,7 +245,7 @@ class ScreenCapturer:
                         fps_window_ts = now
                 except Exception as exc:
                     self.last_error = str(exc)
-                    time.sleep(0.15)
+                    time.sleep(0.1)
                     continue
 
                 frame_budget = 1.0 / max(5, cfg.fps)
@@ -200,6 +262,7 @@ class ScreenCapturer:
                 "quality": self.config.quality,
                 "max_width": self.config.max_width,
                 "draw_cursor": self.config.draw_cursor,
+                "encoder": self.encoder,
                 "actual_fps": self.actual_fps,
                 "viewers": self._viewer_count,
                 "last_frame_kb": self.last_frame_kb,

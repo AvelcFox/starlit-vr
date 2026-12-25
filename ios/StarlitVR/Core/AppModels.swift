@@ -17,7 +17,7 @@ enum VREnvironment: String, CaseIterable, Identifiable {
         switch self {
         case .cabin: return "Кабина"
         case .starlit: return "Космос"
-        case .oledVoid: return "OLED IMAX"
+        case .oledVoid: return "OLED"
         }
     }
 }
@@ -26,6 +26,7 @@ enum MediaSource: String, CaseIterable, Identifiable {
     case demo = "demo"
     case pc = "pc"
     case video = "video"
+    case browser = "browser"
     var id: String { rawValue }
 }
 
@@ -40,6 +41,7 @@ enum TrinusLayout: String, CaseIterable, Identifiable {
 final class VRAppState: ObservableObject {
     @AppStorage("pc_host") var pcHost: String = "192.168.31.208"
     @AppStorage("pc_port") var pcPort: Int = 8080
+    @AppStorage("last_browser_url") var browserURL: String = "https://www.youtube.com"
 
     @Published var showSplash: Bool = true
     @Published var mode: VRMode = .cinema
@@ -49,6 +51,9 @@ final class VRAppState: ObservableObject {
     @Published var trinusLayout: TrinusLayout = .monoDup
 
     @Published var showControls: Bool = false
+    @Published var hideAllUI: Bool = false
+    @Published var showBrowserOverlay: Bool = false
+
     @Published var mouseLookEnabled: Bool = false
     @Published var sensitivity: Double = 11.0
     @Published var invertY: Bool = false
@@ -56,7 +61,7 @@ final class VRAppState: ObservableObject {
     @Published var screenSize: Double = 1.0
     @Published var screenDistance: Double = 5.0
     @Published var screenCurve: Double = 0.30
-    @Published var roomLight: Double = 0.78
+    @Published var roomLight: Double = 0.85
 
     @Published var fov: Double = 78.0
     @Published var ipdMm: Double = 64.0
@@ -65,4 +70,5 @@ final class VRAppState: ObservableObject {
     @Published var localVideoURL: URL? = nil
     @Published var streamURLText: String = ""
     @Published var isPlaying: Bool = true
+    @Published var gamepadName: String? = nil
 }

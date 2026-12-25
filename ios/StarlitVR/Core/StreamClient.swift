@@ -3,14 +3,17 @@ import Foundation
 import ImageIO
 import UIKit
 
-/// Low-latency native URLSessionWebSocketTask client for the Windows StarlitVR server.
+/// Low-latency native URLSessionWebSocketTask client.
+/// Uses a direct `onFrame` callback instead of `@Published` so video frames NEVER trigger SwiftUI body re-renders!
 final class StreamClient: ObservableObject {
     @Published var connected: Bool = false
     @Published var streaming: Bool = false
     @Published var fps: Int = 0
     @Published var rttMs: Int? = nil
-    @Published var latestImage: CGImage? = nil
     @Published var monitors: [(id: Int, name: String)] = [(1, "Display 1")]
+
+    /// High-frequency frame callback invoked on the main queue directly into CALayer/SCNMaterial.
+    var onFrame: ((CGImage) -> Void)?
 
     private let session: URLSession
     private var controlTask: URLSessionWebSocketTask?
@@ -151,8 +154,9 @@ final class StreamClient: ObservableObject {
         isDecoding = true
         decodeQueue.async { [weak self] in
             defer { self?.isDecoding = false }
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let cg = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+            let opts: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: false]
+            guard let source = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary),
+                  let cg = CGImageSourceCreateImageAtIndex(source, 0, opts as CFDictionary) else { return }
             let now = CFAbsoluteTimeGetCurrent()
             guard let self = self else { return }
             self.frameCount += 1
@@ -164,7 +168,7 @@ final class StreamClient: ObservableObject {
                 self.fpsStart = now
             }
             DispatchQueue.main.async {
-                self.latestImage = cg
+                self.onFrame?(cg)
                 if let f = newFps { self.fps = f }
             }
         }

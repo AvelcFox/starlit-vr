@@ -17,8 +17,12 @@ final class VRSceneBuilder {
     private var voidGroup = SCNNode()
 
     private var fireLightNode = SCNNode()
+    private var lampLightNode = SCNNode()
+    private var fillLightNode = SCNNode()
     private var ambientNode = SCNNode()
     private var flames: [SCNNode] = []
+    private var currentRoomLight: Double = 0.85
+    private var activeEnv: VREnvironment = .cabin
 
     init() {
         scene.background.contents = UIColor(red: 0.03, green: 0.04, blue: 0.08, alpha: 1)
@@ -76,20 +80,22 @@ final class VRSceneBuilder {
     }
 
     func setEnvironment(_ env: VREnvironment) {
+        activeEnv = env
         cabinGroup.isHidden = env != .cabin
         starlitGroup.isHidden = env != .starlit
         voidGroup.isHidden = env != .oledVoid
         switch env {
         case .cabin:
-            scene.background.contents = UIColor(red: 0.04, green: 0.06, blue: 0.14, alpha: 1)
+            scene.background.contents = UIColor(red: 0.05, green: 0.07, blue: 0.16, alpha: 1)
             ambilightNode.light?.color = UIColor(red: 0.98, green: 0.68, blue: 0.42, alpha: 1)
         case .starlit:
-            scene.background.contents = UIColor(red: 0.03, green: 0.03, blue: 0.09, alpha: 1)
+            scene.background.contents = UIColor(red: 0.04, green: 0.04, blue: 0.12, alpha: 1)
             ambilightNode.light?.color = UIColor(red: 0.22, green: 0.9, blue: 0.82, alpha: 1)
         case .oledVoid:
             scene.background.contents = UIColor.black
             ambilightNode.light?.color = UIColor(red: 0.61, green: 0.45, blue: 1.0, alpha: 1)
         }
+        updateRoomLight(currentRoomLight)
     }
 
     func updateOptics(ipdMm: Double, fov: Double) {
@@ -101,8 +107,31 @@ final class VRSceneBuilder {
     }
 
     func updateRoomLight(_ level: Double) {
-        ambientNode.light?.intensity = 150 + 680 * level
-        fireLightNode.light?.intensity = 1100 * level
+        currentRoomLight = max(0.0, min(1.0, level))
+        let l = currentRoomLight
+        switch activeEnv {
+        case .cabin:
+            ambientNode.light?.color = UIColor(red: 0.34, green: 0.30, blue: 0.36, alpha: 1)
+            ambientNode.light?.intensity = 90 + 820 * l
+            fireLightNode.light?.intensity = 1450 * l
+            lampLightNode.light?.intensity = 950 * l
+            fillLightNode.light?.intensity = 750 * l
+            ambilightNode.light?.intensity = 420 + 480 * (1.0 - l * 0.45)
+        case .starlit:
+            ambientNode.light?.color = UIColor(red: 0.28, green: 0.28, blue: 0.52, alpha: 1)
+            ambientNode.light?.intensity = 110 + 720 * l
+            fireLightNode.light?.intensity = 0
+            lampLightNode.light?.intensity = 820 * l
+            fillLightNode.light?.intensity = 420 * l
+            ambilightNode.light?.intensity = 650
+        case .oledVoid:
+            ambientNode.light?.color = UIColor(red: 0.14, green: 0.14, blue: 0.20, alpha: 1)
+            ambientNode.light?.intensity = 20 + 260 * l
+            fireLightNode.light?.intensity = 0
+            lampLightNode.light?.intensity = 0
+            fillLightNode.light?.intensity = 0
+            ambilightNode.light?.intensity = 600 + 400 * l
+        }
     }
 
     func tick(time: TimeInterval) {
@@ -111,8 +140,8 @@ final class VRSceneBuilder {
             let s = Float(0.85 + 0.24 * sin(time * 8.0 + Double(idx) * 1.3))
             f.scale = SCNVector3(0.95, s, 0.95)
         }
-        if !cabinGroup.isHidden {
-            fireLightNode.light?.intensity = 900 * flicker
+        if activeEnv == .cabin {
+            fireLightNode.light?.intensity = 1450 * currentRoomLight * flicker
         }
     }
 
@@ -295,12 +324,45 @@ final class VRSceneBuilder {
 
         let fireLight = SCNLight()
         fireLight.type = .omni
-        fireLight.color = UIColor(red: 1.0, green: 0.56, blue: 0.22, alpha: 1)
-        fireLight.intensity = 900
-        fireLight.attenuationEndDistance = 14
+        fireLight.color = UIColor(red: 1.0, green: 0.58, blue: 0.24, alpha: 1)
+        fireLight.intensity = 1450
+        fireLight.attenuationEndDistance = 18
         fireLightNode.light = fireLight
-        fireLightNode.position = SCNVector3(-4.6, 1.35, -3.4)
+        fireLightNode.position = SCNVector3(-4.5, 1.45, -3.4)
         cabinGroup.addChildNode(fireLightNode)
+
+        // Warm reading lamp light on right side
+        let lampStem = SCNCylinder(radius: 0.03, height: 1.8)
+        lampStem.firstMaterial?.diffuse.contents = UIColor(red: 0.22, green: 0.18, blue: 0.14, alpha: 1)
+        let stemNode = SCNNode(geometry: lampStem)
+        stemNode.position = SCNVector3(4.5, 0.9, -3.5)
+        cabinGroup.addChildNode(stemNode)
+
+        let lampShade = SCNCylinder(radius: 0.26, height: 0.36)
+        lampShade.firstMaterial?.lightingModel = .constant
+        lampShade.firstMaterial?.diffuse.contents = UIColor(red: 1.0, green: 0.85, blue: 0.62, alpha: 1)
+        let shadeNode = SCNNode(geometry: lampShade)
+        shadeNode.position = SCNVector3(4.5, 1.85, -3.5)
+        cabinGroup.addChildNode(shadeNode)
+
+        let lampLight = SCNLight()
+        lampLight.type = .omni
+        lampLight.color = UIColor(red: 1.0, green: 0.78, blue: 0.52, alpha: 1)
+        lampLight.intensity = 950
+        lampLight.attenuationEndDistance = 15
+        lampLightNode.light = lampLight
+        lampLightNode.position = SCNVector3(4.3, 1.85, -3.3)
+        cabinGroup.addChildNode(lampLightNode)
+
+        // Soft warm ceiling fill light so wood walls & floor read nicely
+        let fill = SCNLight()
+        fill.type = .omni
+        fill.color = UIColor(red: 1.0, green: 0.88, blue: 0.74, alpha: 1)
+        fill.intensity = 750
+        fill.attenuationEndDistance = 22
+        fillLightNode.light = fill
+        fillLightNode.position = SCNVector3(0, 4.4, -1.5)
+        cabinGroup.addChildNode(fillLightNode)
 
         // Low coffee table + mug
         let table = SCNBox(width: 2.0, height: 0.08, length: 0.95, chamferRadius: 0.02)

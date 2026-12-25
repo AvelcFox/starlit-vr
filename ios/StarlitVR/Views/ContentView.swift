@@ -6,27 +6,45 @@ struct ContentView: View {
     @EnvironmentObject var state: VRAppState
     @StateObject private var tracker = MotionTracker()
     @StateObject private var stream = StreamClient()
+    @StateObject private var gamepad = GamepadManager()
+    @StateObject private var browser = BrowserScreenHost()
 
     @State private var player: AVPlayer? = nil
     @State private var showFileImporter = false
+    @State private var urlDraft: String = "https://www.youtube.com"
 
     var body: some View {
         ZStack {
-            StereoVRView(tracker: tracker, stream: stream, player: player)
+            StereoVRView(tracker: tracker, stream: stream, browser: browser, player: player)
                 .ignoresSafeArea()
-                .onTapGesture {
-                    if !state.showSplash && state.stereo {
-                        state.stereo = false
-                        state.showControls = true
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    guard !state.showSplash else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        state.hideAllUI.toggle()
+                        if state.hideAllUI { state.showControls = false }
                     }
                 }
 
-            if !state.showSplash {
-                topBar
-                    .opacity(state.stereo ? 0.14 : 1.0)
+            // Hidden WKWebView mounted offscreen when in VR browser mode so snapshots keep running smoothly
+            if state.source == .browser && !state.showBrowserOverlay {
+                InteractiveBrowserRepresentable(webView: browser.webView)
+                    .frame(width: 1280, height: 720)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
             }
 
-            if state.showControls && !state.showSplash {
+            // Interactive 2D Browser Overlay (for clicking, logging in, searching)
+            if state.showBrowserOverlay && !state.showSplash && !state.hideAllUI {
+                browserOverlay
+            }
+
+            // Top bar (completely removed when hideAllUI == true)
+            if !state.showSplash && !state.hideAllUI {
+                topBar
+            }
+
+            if state.showControls && !state.showSplash && !state.hideAllUI {
                 controlsDrawer
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -37,6 +55,7 @@ struct ContentView: View {
         }
         .ignoresSafeArea()
         .onAppear {
+            urlDraft = state.browserURL
             tracker.start()
             tracker.onEulerSample = { [weak stream, weak state] yaw, pitch, roll in
                 guard let stream = stream, let state = state else { return }
@@ -47,7 +66,13 @@ struct ContentView: View {
                     trinus: state.mode == .trinus
                 )
             }
+            wireGamepad()
+            gamepad.start()
             stream.connectControl(host: state.pcHost, port: state.pcPort)
+        }
+        .onDisappear {
+            gamepad.stop()
+            browser.stopSnapshotLoop()
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -62,8 +87,78 @@ struct ContentView: View {
                 av.play()
                 state.source = .video
                 state.isPlaying = true
+                state.showBrowserOverlay = false
+                browser.stopSnapshotLoop()
                 stream.disconnectStream()
             }
+        }
+    }
+
+    // MARK: - Gamepad Mapping
+    private func wireGamepad() {
+        gamepad.onPlayPause = {
+            if state.source == .video, let p = player {
+                if state.isPlaying { p.pause() } else { p.play() }
+                state.isPlaying.toggle()
+            } else if state.source == .browser {
+                state.showBrowserOverlay.toggle()
+            }
+        }
+        gamepad.onToggleMenu = {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                if state.stereo {
+                    state.stereo = false
+                    state.hideAllUI = false
+                    state.showControls = true
+                } else {
+                    state.hideAllUI = false
+                    state.showControls.toggle()
+                }
+            }
+        }
+        gamepad.onToggleHideUI = {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                state.hideAllUI.toggle()
+                if state.hideAllUI { state.showControls = false }
+            }
+        }
+        gamepad.onCycleEnv = {
+            let all = VREnvironment.allCases
+            if let idx = all.firstIndex(of: state.environment) {
+                state.environment = all[(idx + 1) % all.count]
+            }
+        }
+        gamepad.onToggleTrinus = {
+            switchMode(state.mode == .cinema ? .trinus : .cinema)
+        }
+        gamepad.onToggleStereo = {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                state.stereo.toggle()
+                if state.stereo {
+                    state.showControls = false
+                    state.hideAllUI = true
+                } else {
+                    state.hideAllUI = false
+                }
+            }
+        }
+        gamepad.onRecenter = {
+            tracker.recenter()
+            stream.sendControl(["t": "recenter"])
+        }
+        gamepad.onSeekDelta = { delta in
+            if state.source == .video, let p = player {
+                let target = CMTimeGetSeconds(p.currentTime()) + delta
+                p.seek(to: CMTime(seconds: max(0, target), preferredTimescale: 600))
+            } else if state.source == .browser {
+                if delta < 0 { browser.goBack() } else { browser.goForward() }
+            }
+        }
+        gamepad.onSizeDelta = { delta in
+            state.screenSize = max(0.6, min(1.6, state.screenSize + delta))
+        }
+        gamepad.onLookAxis = { x, y in
+            tracker.applyDrag(dx: x * 8.5, dy: -y * 6.5)
         }
     }
 
@@ -81,7 +176,10 @@ struct ContentView: View {
                     modeChip("VR SBS", icon: "eyeglasses", active: state.stereo) {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             state.stereo.toggle()
-                            if state.stereo { state.showControls = false }
+                            if state.stereo {
+                                state.showControls = false
+                                state.hideAllUI = true
+                            }
                         }
                     }
                 }
@@ -91,12 +189,33 @@ struct ContentView: View {
                 Spacer()
 
                 HStack(spacing: 8) {
+                    if let gp = gamepad.connectedName {
+                        Image(systemName: "gamecontroller.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.green)
+                            .help(gp)
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+
                     Text(statusText)
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.9))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            state.hideAllUI = true
+                            state.showControls = false
+                        }
+                    } label: {
+                        Image(systemName: "eye.slash")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 34, height: 34)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
 
                     Button {
                         tracker.recenter()
@@ -150,6 +269,64 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - Interactive Browser Overlay
+    private var browserOverlay: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { browser.goBack() } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 32, height: 32)
+                        .background(.white.opacity(0.1), in: Circle())
+                }
+                Button { browser.goForward() } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 32, height: 32)
+                        .background(.white.opacity(0.1), in: Circle())
+                }
+                Button { browser.reload() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .frame(width: 32, height: 32)
+                        .background(.white.opacity(0.1), in: Circle())
+                }
+
+                TextField("URL или поиск…", text: $urlDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onSubmit {
+                        state.browserURL = urlDraft
+                        browser.load(urlDraft)
+                    }
+
+                Button("Открыть") {
+                    state.browserURL = urlDraft
+                    browser.load(urlDraft)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.cyan)
+
+                Button {
+                    state.showBrowserOverlay = false
+                    browser.startSnapshotLoop()
+                } label: {
+                    Label("На 3D-экран", systemImage: "tv")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+            }
+            .padding(10)
+            .background(.ultraThinMaterial)
+
+            InteractiveBrowserRepresentable(webView: browser.webView)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 14)
+        }
+        .padding(.top, 54)
+        .background(Color.black.opacity(0.62))
+    }
+
     // MARK: - Splash Screen
     private var splashOverlay: some View {
         ZStack {
@@ -177,7 +354,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("StarlitVR Native")
                             .font(.system(size: 24, weight: .bold))
-                        Text("Metal · SceneKit · CoreMotion 120Hz · Trinus Bridge")
+                        Text("Metal · SceneKit · CoreMotion 120Hz · Геймпад · Браузер")
                             .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.65))
                     }
@@ -206,21 +383,30 @@ struct ContentView: View {
                         state.showSplash = false
                         switchMode(.cinema)
                         state.stereo = true
+                        state.hideAllUI = true
                     }
                     splashButton("Trinus VR", sub: "Прямой ПК-стрим", icon: "visionpro", tint: .orange) {
                         state.showSplash = false
                         switchMode(.trinus)
                         state.stereo = true
+                        state.hideAllUI = true
                     }
                 }
 
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(stream.connected ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                    Text(stream.connected ? "ПК подключён (\(state.pcHost))" : "Ожидание подключения к ПК")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.75))
+                HStack(spacing: 14) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(stream.connected ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(stream.connected ? "ПК подключён (\(state.pcHost))" : "Ожидание подключения к ПК")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    if let gp = gamepad.connectedName {
+                        Text("🎮 \(gp)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.green)
+                    }
                 }
             }
             .padding(24)
@@ -257,17 +443,52 @@ struct ContentView: View {
                     Text("Источник")
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                         pill("Lounge", active: state.source == .demo) {
                             state.source = .demo
+                            state.showBrowserOverlay = false
+                            browser.stopSnapshotLoop()
                             stream.disconnectStream()
                         }
                         pill("ПК стрим", active: state.source == .pc) {
                             state.source = .pc
+                            state.showBrowserOverlay = false
+                            browser.stopSnapshotLoop()
                             stream.connectStream(host: state.pcHost, port: state.pcPort)
                         }
                         pill("Видео iPhone", active: state.source == .video) {
                             showFileImporter = true
+                        }
+                        pill("Браузер", active: state.source == .browser) {
+                            state.source = .browser
+                            stream.disconnectStream()
+                            if browser.webView.url == nil {
+                                browser.load(state.browserURL)
+                            }
+                            browser.startSnapshotLoop()
+                            state.showBrowserOverlay = true
+                            state.showControls = false
+                        }
+                    }
+
+                    if state.source == .browser {
+                        HStack(spacing: 6) {
+                            pill("YouTube", active: false) {
+                                urlDraft = "https://www.youtube.com"
+                                state.browserURL = urlDraft
+                                browser.load(urlDraft)
+                                state.showBrowserOverlay = true
+                            }
+                            pill("Twitch", active: false) {
+                                urlDraft = "https://www.twitch.tv"
+                                state.browserURL = urlDraft
+                                browser.load(urlDraft)
+                                state.showBrowserOverlay = true
+                            }
+                            pill("Открыть UI", active: state.showBrowserOverlay) {
+                                state.showBrowserOverlay.toggle()
+                                state.showControls = false
+                            }
                         }
                     }
 
@@ -330,10 +551,15 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                     labeledSlider("IPD (мм)", value: $state.ipdMm, range: 52...76)
                     labeledSlider("FOV (°)", value: $state.fov, range: 58...105)
+
+                    Text("Двойной тап по экрану — полностью скрыть/показать UI.\nГеймпад: A — пауза/браузер, B — меню, X — сцена, Y — Trinus, L1 — VR SBS, R1 — центр, Menu — скрыть UI.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .padding(.top, 4)
                 }
                 .padding(16)
             }
-            .frame(width: 310)
+            .frame(width: 315)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.14)))
             .padding(.top, 56)
@@ -372,6 +598,8 @@ struct ContentView: View {
         state.mode = mode
         if mode == .trinus {
             state.source = .pc
+            state.showBrowserOverlay = false
+            browser.stopSnapshotLoop()
             stream.connectControl(host: state.pcHost, port: state.pcPort)
             stream.connectStream(host: state.pcHost, port: state.pcPort)
         } else if state.mouseLookEnabled {

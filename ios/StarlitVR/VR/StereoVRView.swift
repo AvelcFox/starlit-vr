@@ -6,19 +6,28 @@ import UIKit
 /// Native hardware-accelerated dual-eye stereoscopic VR view.
 /// - Cinema mode: shared SceneKit Metal scene with left/right eye cameras
 /// - Trinus VR mode: zero-overhead direct CALayer stereo visor for minimum latency
+/// Video frames are pushed directly via `stream.onFrame` and `browser.onSnapshot`
+/// so SwiftUI NEVER re-renders on every frame!
 struct StereoVRView: UIViewRepresentable {
     @EnvironmentObject var state: VRAppState
     @ObservedObject var tracker: MotionTracker
     @ObservedObject var stream: StreamClient
+    @ObservedObject var browser: BrowserScreenHost
     let player: AVPlayer?
 
     func makeUIView(context: Context) -> VRHostContainerView {
         let view = VRHostContainerView(tracker: tracker)
+        stream.onFrame = { [weak view] cgImage in
+            view?.pushStreamFrame(cgImage)
+        }
+        browser.onSnapshot = { [weak view] uiImage in
+            view?.pushBrowserSnapshot(uiImage)
+        }
         return view
     }
 
     func updateUIView(_ uiView: VRHostContainerView, context: Context) {
-        uiView.apply(state: state, latestImage: stream.latestImage, player: player)
+        uiView.apply(state: state, player: player)
     }
 }
 
@@ -43,7 +52,6 @@ final class VRHostContainerView: UIView, SCNSceneRendererDelegate {
     private var currentDist: Double = 5.0
     private var currentCurve: Double = 0.30
     private var currentSource: MediaSource = .demo
-    private var lastLayout: TrinusLayout = .monoDup
     private var lastIpdMm: Double = 64.0
     private var lastZoom: Double = 1.0
     private var lastPanPoint: CGPoint = .zero
@@ -100,6 +108,26 @@ final class VRHostContainerView: UIView, SCNSceneRendererDelegate {
         tracker.applyDrag(dx: dx, dy: dy)
     }
 
+    /// Direct zero-overhead frame push straight to GPU layer / SceneKit texture.
+    func pushStreamFrame(_ image: CGImage) {
+        if currentMode == .trinus {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            trinusLeft.contents = image
+            trinusRight.contents = image
+            CATransaction.commit()
+        } else if currentSource == .pc {
+            builder.setScreenContents(image)
+        }
+    }
+
+    /// Push live WKWebView browser snapshot onto the curved 3D screen.
+    func pushBrowserSnapshot(_ image: UIImage) {
+        if currentMode == .cinema && currentSource == .browser {
+            builder.setScreenContents(image)
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width
@@ -150,11 +178,10 @@ final class VRHostContainerView: UIView, SCNSceneRendererDelegate {
         CATransaction.commit()
     }
 
-    func apply(state: VRAppState, latestImage: CGImage?, player: AVPlayer?) {
+    func apply(state: VRAppState, player: AVPlayer?) {
         let modeChanged = currentMode != state.mode || currentStereo != state.stereo
         currentMode = state.mode
         currentStereo = state.stereo
-        lastLayout = state.trinusLayout
         lastIpdMm = state.ipdMm
         lastZoom = state.trinusZoom
 
@@ -182,8 +209,6 @@ final class VRHostContainerView: UIView, SCNSceneRendererDelegate {
         if showTrinusDirect {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            trinusLeft.contents = latestImage
-            trinusRight.contents = latestImage
             if state.trinusLayout == .sbs {
                 trinusLeft.contentsRect = CGRect(x: 0.0, y: 0.0, width: 0.5, height: 1.0)
                 trinusRight.contentsRect = CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0)
@@ -192,20 +217,15 @@ final class VRHostContainerView: UIView, SCNSceneRendererDelegate {
                 trinusRight.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
             }
             CATransaction.commit()
-        } else {
-            if currentSource != state.source {
-                currentSource = state.source
-                if state.source == .demo {
-                    builder.setDemoTexture()
-                } else if state.source == .video, let player = player {
-                    builder.setScreenContents(player)
-                }
-            }
-            if state.source == .pc, let img = latestImage {
-                builder.setScreenContents(img)
+        } else if currentSource != state.source {
+            currentSource = state.source
+            if state.source == .demo {
+                builder.setDemoTexture()
             } else if state.source == .video, let player = player {
                 builder.setScreenContents(player)
             }
+        } else if state.source == .video, let player = player {
+            builder.setScreenContents(player)
         }
 
         if modeChanged {
