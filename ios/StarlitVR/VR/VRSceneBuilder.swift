@@ -546,7 +546,7 @@ final class VRSceneBuilder {
 
         // Panoramic skyscraper skyline outside window
         for i in 0..<22 {
-            let bx = Float(-22 + i * 2.1)
+            let bx: Float = -22.0 + Float(i) * 2.1
             let bh = Float.random(in: 7.0...18.0)
             let bw = Float.random(in: 1.4...2.4)
             let b = SCNBox(width: CGFloat(bw), height: CGFloat(bh), length: 1.5, chamferRadius: 0)
@@ -610,7 +610,7 @@ final class VRSceneBuilder {
 
         // Neon synthwave skyline towers
         for i in 0..<26 {
-            let bx = Float(-26 + i * 2.1)
+            let bx: Float = -26.0 + Float(i) * 2.1
             let bh = Float.random(in: 5.0...17.0)
             let tower = SCNBox(width: 1.6, height: CGFloat(bh), length: 1.6, chamferRadius: 0)
             tower.firstMaterial?.diffuse.contents = UIColor(red: 0.08, green: 0.04, blue: 0.14, alpha: 1)
