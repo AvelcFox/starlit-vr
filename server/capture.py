@@ -33,9 +33,9 @@ except Exception:
 @dataclass
 class CaptureConfig:
     monitor: int = 1  # 1-indexed monitor in mss (0 = all combined)
-    fps: int = 60
-    quality: int = 78
-    max_width: int = 1920
+    fps: int = 30
+    quality: int = 72
+    max_width: int = 1280
     draw_cursor: bool = True
 
 
@@ -140,9 +140,34 @@ class ScreenCapturer:
         h, w = arr.shape[:2]
         step = 1
         if w > cfg.max_width:
-            step = max(1, int(round(w / float(cfg.max_width))))
-            if step > 1:
+            if w / float(cfg.max_width) >= 1.7:
+                # Ultra-fast exact integer stride downscale (e.g. 1920 -> 960)
+                step = max(2, int(round(w / float(cfg.max_width))))
                 arr = arr[::step, ::step]
+            else:
+                # Smooth bilinear resize to exact target width (e.g. 1920 -> 1280 crisp 720p!)
+                scale = cfg.max_width / float(w)
+                new_h = max(1, int(h * scale))
+                img = Image.frombuffer("RGBA", (w, h), np.ascontiguousarray(arr), "raw", "BGRA", 0, 1)
+                img = img.resize((cfg.max_width, new_h), Image.Resampling.BILINEAR)
+                arr_rgba = np.ascontiguousarray(img)
+                if cfg.draw_cursor:
+                    pos = get_cursor_pos()
+                    if pos is not None:
+                        cx = int((pos[0] - mon_left) * scale)
+                        cy = int((pos[1] - mon_top) * scale)
+                        if 4 <= cx < cfg.max_width - 4 and 4 <= cy < new_h - 4:
+                            arr_rgba[cy - 4 : cy + 5, cx - 4 : cx + 5, :3] = 255
+                            arr_rgba[cy - 1 : cy + 2, cx - 1 : cx + 2, :3] = (40, 220, 255)
+                subsampling = "444" if cfg.quality >= 85 else "420"
+                data = simplejpeg.encode_jpeg(
+                    arr_rgba,
+                    quality=cfg.quality,
+                    colorspace="RGBA",
+                    colorsubsampling=subsampling,
+                    fastdct=True,
+                )
+                return data, cfg.max_width, new_h
         frame = np.ascontiguousarray(arr)
         if cfg.draw_cursor:
             pos = get_cursor_pos()

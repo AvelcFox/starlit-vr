@@ -198,16 +198,23 @@ async def ws_stream(ws: WebSocket):
     await ws.accept()
     capturer.add_viewer()
     last_seq = 0
+    last_sent_ts = 0.0
     loop = asyncio.get_running_loop()
     try:
         while True:
-            seq, frame = await loop.run_in_executor(None, capturer.wait_for_frame, last_seq, 0.5)
+            seq, frame = await loop.run_in_executor(None, capturer.wait_for_frame, last_seq, 0.25)
             if seq != last_seq and frame:
                 last_seq = seq
+                # Enforce smooth server-side send pacing so iPhone WebSocket queue never bloats
+                min_interval = 1.0 / max(5, capturer.config.fps)
+                now = time.perf_counter()
+                wait_left = min_interval - (now - last_sent_ts)
+                if wait_left > 0.002:
+                    await asyncio.sleep(wait_left)
                 await ws.send_bytes(frame)
+                last_sent_ts = time.perf_counter()
             else:
-                # Tiny heartbeat yield when paused or waiting
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.005)
     except (WebSocketDisconnect, RuntimeError, OSError):
         pass
     finally:
