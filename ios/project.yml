@@ -1,0 +1,40 @@
+name: StarlitVR
+options:
+  bundleIdPrefix: fox.avelc
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1" # iPhone
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_BITCODE: "NO"
+
+targets:
+  StarlitVR:
+    type: application
+    platform: iOS
+    sources:
+      - path: StarlitVR
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fox.avelc.starlitvr
+        INFOPLIST_FILE: StarlitVR/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+    frameworks:
+      - sdk: SceneKit.framework
+      - sdk: CoreMotion.framework
+      - sdk: AVFoundation.framework
+      - sdk: Metal.framework
+      - sdk: ImageIO.framework
+      - sdk: PhotosUI.framework

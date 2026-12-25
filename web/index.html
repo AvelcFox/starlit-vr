@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="StarlitVR" />
+    <meta name="theme-color" content="#070912" />
+    <link rel="manifest" href="/manifest.json" />
+    <title>StarlitVR — Cozy Cinema & Trinus Bridge</title>
+    <link rel="stylesheet" href="/css/style.css" />
+  </head>
+  <body>
+    <canvas id="vr-canvas"></canvas>
+
+    <!-- VR Split Divider & Gaze Reticles -->
+    <div id="vr-overlay" class="vr-overlay">
+      <div class="vr-divider"></div>
+      <div id="reticle-left" class="reticle left"></div>
+      <div id="reticle-right" class="reticle right"></div>
+    </div>
+
+    <button id="vr-exit-hint" class="vr-exit-hint">Нажми, чтобы выйти из VR / открыть меню</button>
+
+    <!-- Top Floating Bar -->
+    <div id="hud-top" class="hud-top">
+      <div class="pill-group">
+        <button id="mode-cinema-btn" class="chip active">🏠 Кинозал</button>
+        <button id="mode-trinus-btn" class="chip">🥽 Trinus VR</button>
+        <button id="stereo-btn" class="chip">VR SBS</button>
+      </div>
+      <div class="pill-group">
+        <div id="stats-pill" class="stat-pill">CABIN</div>
+        <button id="recenter-btn" class="chip" title="Сбросить центр">⟳</button>
+        <button id="settings-btn" class="chip" title="Настройки">⚙</button>
+      </div>
+    </div>
+
+    <!-- Collapsible Settings Drawer -->
+    <aside id="drawer" class="drawer">
+      <div class="drawer-header">
+        <span class="drawer-title">StarlitVR · Управление</span>
+        <button id="close-drawer-btn" class="icon-btn">✕</button>
+      </div>
+      <div class="drawer-tabs">
+        <button class="dtab active" data-tab="media">Медиа</button>
+        <button class="dtab" data-tab="scene">Уют</button>
+        <button class="dtab" data-tab="trinus">Trinus</button>
+        <button class="dtab" data-tab="optics">Оптика</button>
+      </div>
+      <div class="drawer-body">
+        <!-- TAB 1: MEDIA -->
+        <div id="pane-media" class="tab-pane active">
+          <div>
+            <div class="section-label">Источник экрана</div>
+            <div class="btn-row">
+              <button class="btn active" data-source="demo">✨ Lounge</button>
+              <button class="btn" data-source="pc">🖥 ПК</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-label">Видеофайл с iPhone</div>
+            <label class="btn accent" style="display: block; width: 100%">
+              📂 Выбрать видео (.mp4 / .mov)
+              <input id="file-input" type="file" accept="video/*" hidden />
+            </label>
+          </div>
+
+          <div>
+            <div class="section-label">Прямая ссылка (MP4 / WebM / M3U8)</div>
+            <div class="btn-row">
+              <input id="url-input" class="text-input" placeholder="https://.../video.mp4" />
+              <button id="load-url-btn" class="btn teal" style="flex: 0 0 auto">Открыть</button>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="play-pause-btn" class="btn">▶ / ⏸ Пауза</button>
+            <button id="mute-video-btn" class="btn">🔊 Звук вкл</button>
+          </div>
+
+          <div>
+            <div class="section-label">Монитор ПК</div>
+            <select id="monitor-select" class="text-input">
+              <option value="1">Display 1</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- TAB 2: SCENE & AMBIENCE -->
+        <div id="pane-scene" class="tab-pane">
+          <div>
+            <div class="section-label">Место отдыха</div>
+            <div class="btn-row">
+              <button class="btn active" data-env="cabin">🔥 Кабина</button>
+              <button class="btn" data-env="starlit">🌌 Космос</button>
+              <button class="btn" data-env="void">🌑 IMAX</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Свет в комнате</span><span id="light-val">72%</span></div>
+            <input id="light-slider" type="range" min="0" max="1" step="0.02" value="0.72" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Размер экрана</span><span id="size-val">100%</span></div>
+            <input id="size-slider" type="range" min="0.55" max="1.65" step="0.05" value="1.0" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Дистанция</span><span id="dist-val">5.2 м</span></div>
+            <input id="dist-slider" type="range" min="3.2" max="8.0" step="0.1" value="5.2" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Изгиб IMAX</span><span id="curve-val">32%</span></div>
+            <input id="curve-slider" type="range" min="0.02" max="0.65" step="0.02" value="0.32" />
+          </div>
+
+          <div>
+            <div class="section-label">Фоновые звуки (синтез)</div>
+            <div class="control-row" style="margin-bottom: 10px">
+              <div class="control-head"><span>🔥 Камин</span></div>
+              <input id="amb-fire" type="range" min="0" max="1" step="0.05" value="0.35" />
+            </div>
+            <div class="control-row" style="margin-bottom: 10px">
+              <div class="control-head"><span>🌧 Дождь за окном</span></div>
+              <input id="amb-rain" type="range" min="0" max="1" step="0.05" value="0" />
+            </div>
+            <div class="control-row">
+              <div class="control-head"><span>✨ Космический фон</span></div>
+              <input id="amb-space" type="range" min="0" max="1" step="0.05" value="0" />
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: TRINUS VR -->
+        <div id="pane-trinus" class="tab-pane">
+          <div class="note-box">
+            Режим <b>Trinus VR</b> переводит шлем в прямой стрим с ПК с минимальной задержкой и передаёт повороты головы на Windows-мышь.
+          </div>
+
+          <div>
+            <div class="section-label">Раскладка картинки</div>
+            <div class="btn-row">
+              <button class="btn active" data-layout="mono-dup">2D в оба глаза</button>
+              <button class="btn" data-layout="sbs">SBS 3D игры</button>
+            </div>
+          </div>
+
+          <div class="toggle-line">
+            <span>🖱 Head-Track → мышь ПК</span>
+            <label class="switch">
+              <input id="mouse-look-toggle" type="checkbox" />
+              <span class="slider-pill"></span>
+            </label>
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Чувствительность</span><span id="sens-val">11</span></div>
+            <input id="sens-slider" type="range" min="2" max="28" step="0.5" value="11" />
+          </div>
+
+          <div class="toggle-line">
+            <span>Инвертировать ось Y</span>
+            <label class="switch">
+              <input id="invert-y-toggle" type="checkbox" />
+              <span class="slider-pill"></span>
+            </label>
+          </div>
+
+          <div class="toggle-line">
+            <span>Gaze-кнопки в VR (взгляд)</span>
+            <label class="switch">
+              <input id="gaze-toggle" type="checkbox" checked />
+              <span class="slider-pill"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- TAB 4: OPTICS -->
+        <div id="pane-optics" class="tab-pane">
+          <div class="control-row">
+            <div class="control-head"><span>Поле зрения (FOV)</span><span id="fov-val">76°</span></div>
+            <input id="fov-slider" type="range" min="58" max="105" step="1" value="76" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Межзрачковое (IPD)</span><span id="ipd-val">64 мм</span></div>
+            <input id="ipd-slider" type="range" min="52" max="76" step="1" value="64" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Дисторсия линз (K1)</span><span id="distort-val">0.22</span></div>
+            <input id="distort-slider" type="range" min="0" max="0.48" step="0.01" value="0.22" />
+          </div>
+
+          <div class="note-box">
+            Совет: для iPhone добавь страницу на экран «Домой» в Safari — приложение откроется на весь экран без адресной строки.
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Splash / Start Screen -->
+    <div id="splash" class="splash">
+      <div class="splash-card">
+        <div class="brand-row">
+          <div class="brand-orb">✦</div>
+          <div>
+            <div class="brand-title">StarlitVR</div>
+            <div class="brand-sub">Уютный VR-кинозал и мост Trinus VR для iPhone</div>
+          </div>
+        </div>
+        <p class="splash-desc">
+          Смотри фильмы или стрим с ПК на огромном изогнутом IMAX-экране в уютной кабине у озера или звёздной обсерватории — и в один тап переключайся в прямой режим <b>Trinus VR</b> с трекингом головы.
+        </p>
+
+        <div class="mode-grid">
+          <button id="enter-cinema-btn" class="mode-btn primary">
+            <strong>🏠 Уютный кинозал</strong>
+            <span>Окно (2D) со свободным обзором и стримом с ПК / iPhone</span>
+          </button>
+          <button id="enter-vr-btn" class="mode-btn">
+            <strong>🕶 Кинозал в очках VR</strong>
+            <span>Стерео SBS с дисторсией линз и gaze-кнопками</span>
+          </button>
+        </div>
+
+        <button id="enter-trinus-btn" class="mode-btn trinus" style="width: 100%; margin-bottom: 16px">
+          <strong>🥽 Сразу в режим Trinus VR</strong>
+          <span>Прямой низколатентный стрим рабочего стола / SBS 3D + гироскоп → мышь ПК</span>
+        </button>
+
+        <div class="splash-actions">
+          <span class="hint-pill"><span id="conn-dot" class="dot warn"></span><span id="conn-label">Подключение к ПК…</span></span>
+          <span class="hint-pill">Safari HTTPS → Гироскоп iOS ✓</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

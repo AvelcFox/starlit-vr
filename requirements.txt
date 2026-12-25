@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+websockets
+mss
+pillow
+cryptography
+qrcode

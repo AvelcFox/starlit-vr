@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StarlitVR — Пульт ПК</title>
+    <link rel="stylesheet" href="/css/style.css" />
+  </head>
+  <body class="host-page">
+    <div class="host-wrap">
+      <div class="host-header">
+        <div class="brand-row" style="margin-bottom: 0">
+          <div class="brand-orb">✦</div>
+          <div>
+            <div class="brand-title">StarlitVR · Пульт ПК</div>
+            <div class="brand-sub">Стрим рабочего стола и мост трекинга головы (Trinus VR)</div>
+          </div>
+        </div>
+        <div class="btn-row" style="flex: 0 0 auto">
+          <a href="/" target="_blank" class="btn accent" style="text-decoration: none">Открыть VR-клиент</a>
+          <button id="recenter-host-btn" class="btn teal">⟳ Сбросить центр</button>
+        </div>
+      </div>
+
+      <div class="host-grid">
+        <!-- Left column: QR onboarding -->
+        <div class="card">
+          <h2>Подключи iPhone</h2>
+          <div class="qr-frame">
+            <img id="qr-img" src="/api/qr?target=https" alt="QR code for iPhone Safari" />
+          </div>
+          <div class="section-label">HTTPS (рекомендуется для гироскопа iOS)</div>
+          <div id="https-url" class="url-box">loading…</div>
+          <div class="section-label">HTTP (запасной, без гироскопа)</div>
+          <div id="http-url" class="url-box" style="color: #b7c2e2">loading…</div>
+          <div class="note-box" style="margin-top: 10px">
+            Отсканируй QR камерой iPhone. В Safari нажми «Подробнее» → «Перейти на сайт» (разовое доверие локальному сертификату). Для полного экрана: Поделиться → «На экран Домой».
+          </div>
+        </div>
+
+        <!-- Right column: Live telemetry + Stream & Trinus controls -->
+        <div class="stack">
+          <div class="card">
+            <h2>Состояние стрима</h2>
+            <div class="metric-row">
+              <div class="metric"><div class="k">Клиенты</div><div id="m-clients" class="v">0</div></div>
+              <div class="metric"><div class="k">FPS стрима</div><div id="m-fps" class="v">0</div></div>
+              <div class="metric"><div class="k">Размер кадра</div><div id="m-kb" class="v">0 KB</div></div>
+              <div class="metric"><div class="k">Трекинг Гц</div><div id="m-pps" class="v">0</div></div>
+            </div>
+
+            <div class="two-col">
+              <div>
+                <div class="section-label">Монитор</div>
+                <select id="h-monitor" class="text-input"></select>
+              </div>
+              <div class="toggle-line" style="margin-top: 18px">
+                <span>Рисовать курсор в стриме</span>
+                <label class="switch">
+                  <input id="h-cursor" type="checkbox" checked />
+                  <span class="slider-pill"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="two-col" style="margin-top: 14px">
+              <div class="control-row">
+                <div class="control-head"><span>Целевой FPS</span><span id="h-fps-val">30</span></div>
+                <input id="h-fps" type="range" min="10" max="60" step="5" value="30" />
+              </div>
+              <div class="control-row">
+                <div class="control-head"><span>Качество JPEG</span><span id="h-q-val">68%</span></div>
+                <input id="h-q" type="range" min="30" max="92" step="2" value="68" />
+              </div>
+            </div>
+
+            <div class="control-row" style="margin-top: 14px">
+              <div class="control-head"><span>Ширина кадра</span><span id="h-w-val">1280 px</span></div>
+              <input id="h-w" type="range" min="640" max="1920" step="80" value="1280" />
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Trinus VR · Мост гироскопа на мышь</h2>
+            <button id="kill-btn" class="kill-btn">🖱 Включить управление мышью головой</button>
+            <div class="two-col">
+              <div class="control-row">
+                <div class="control-head"><span>Чувствительность</span><span id="h-sens-val">11</span></div>
+                <input id="h-sens" type="range" min="2" max="28" step="0.5" value="11" />
+              </div>
+              <div class="control-row">
+                <div class="control-head"><span>Сглаживание</span><span id="h-sm-val">0.35</span></div>
+                <input id="h-sm" type="range" min="0" max="0.82" step="0.05" value="0.35" />
+              </div>
+            </div>
+            <div class="toggle-line" style="margin-top: 14px">
+              <span>Инвертировать ось Y</span>
+              <label class="switch">
+                <input id="h-invy" type="checkbox" />
+                <span class="slider-pill"></span>
+              </label>
+            </div>
+            <div class="note-box" style="margin-top: 12px">
+              Безопасность: управление мышью автоматически отключается, если iPhone отключился от Wi-Fi или закрыл вкладку. Горячая проверка углов: <span id="h-angles">yaw 0° · pitch 0° · roll 0°</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let armed = false;
+
+      async function postConfig(patch) {
+        await fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+      }
+
+      async function refreshInfo() {
+        try {
+          const res = await fetch("/api/info");
+          const data = await res.json();
+          $("https-url").textContent = data.https_url;
+          $("http-url").textContent = data.http_url;
+          $("m-clients").textContent = String(data.clients.length);
+          $("m-fps").textContent = String(data.capture.actual_fps);
+          $("m-kb").textContent = `${data.capture.last_frame_kb} KB`;
+          $("m-pps").textContent = String(data.tracking.pps);
+          $("h-angles").textContent = `yaw ${data.tracking.yaw}° · pitch ${data.tracking.pitch}° · roll ${data.tracking.roll}°`;
+
+          const sel = $("h-monitor");
+          if (sel.options.length !== data.monitors.length) {
+            sel.innerHTML = "";
+            data.monitors.forEach((m) => {
+              const o = document.createElement("option");
+              o.value = String(m.id);
+              o.textContent = m.name;
+              sel.appendChild(o);
+            });
+          }
+          sel.value = String(data.capture.monitor);
+          armed = !!data.tracking.enabled;
+          const kb = $("kill-btn");
+          kb.classList.toggle("armed", armed);
+          kb.textContent = armed
+            ? "⛔ ОСТАНОВИТЬ управление мышью головой"
+            : "🖱 Включить управление мышью головой";
+        } catch {}
+      }
+
+      $("h-monitor").addEventListener("change", (e) => postConfig({ monitor: Number(e.target.value) }));
+      $("h-cursor").addEventListener("change", (e) => postConfig({ draw_cursor: e.target.checked }));
+      $("h-fps").addEventListener("input", (e) => {
+        $("h-fps-val").textContent = e.target.value;
+        postConfig({ fps: Number(e.target.value) });
+      });
+      $("h-q").addEventListener("input", (e) => {
+        $("h-q-val").textContent = `${e.target.value}%`;
+        postConfig({ quality: Number(e.target.value) });
+      });
+      $("h-w").addEventListener("input", (e) => {
+        $("h-w-val").textContent = `${e.target.value} px`;
+        postConfig({ max_width: Number(e.target.value) });
+      });
+      $("h-sens").addEventListener("input", (e) => {
+        $("h-sens-val").textContent = e.target.value;
+        postConfig({ sensitivity: Number(e.target.value) });
+      });
+      $("h-sm").addEventListener("input", (e) => {
+        $("h-sm-val").textContent = e.target.value;
+        postConfig({ smoothing: Number(e.target.value) });
+      });
+      $("h-invy").addEventListener("change", (e) => postConfig({ invert_y: e.target.checked }));
+      $("kill-btn").addEventListener("click", async () => {
+        await fetch("/api/mouse/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !armed }),
+        });
+        refreshInfo();
+      });
+      $("recenter-host-btn").addEventListener("click", () => fetch("/api/recenter", { method: "POST" }));
+
+      refreshInfo();
+      setInterval(refreshInfo, 1000);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "StarlitVR",
+  "short_name": "StarlitVR",
+  "description": "Cozy VR cinema & Trinus-style PC streaming bridge for iPhone",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#070912",
+  "theme_color": "#070912"
+}

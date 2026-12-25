@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+server/certs/
+
+# Xcode / iOS build artifacts
+ios/StarlitVR.xcodeproj/
+ios/build/
+ios/ipa/
+*.ipa
+*.dSYM.zip
+
+# OS
+.DS_Store
+Thumbs.db
